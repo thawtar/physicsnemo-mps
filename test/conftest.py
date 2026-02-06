@@ -169,9 +169,19 @@ def requires_module(names):
         return pytest.mark.skipif(False, reason="")
 
 
-@pytest.fixture(params=["cpu"] + (["cuda:0"] if torch.cuda.is_available() else []))
+def _available_devices():
+    """Return list of available test devices: CPU, then CUDA or MPS if available."""
+    devices = ["cpu"]
+    if torch.cuda.is_available():
+        devices.append("cuda:0")
+    elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        devices.append("mps")
+    return devices
+
+
+@pytest.fixture(params=_available_devices())
 def device(request):
-    """Device fixture that automatically skips CUDA tests when not available."""
+    """Device fixture that automatically tests on all available backends."""
     return request.param
 
 

@@ -100,7 +100,7 @@ def get_layer_norm_class() -> nn.Module:
         TE_AVAILABLE  # make a local copy to avoid changing the global variable
     )
 
-    # Can't use transformer engine without cuda:
+    # Transformer engine requires CUDA — disable on MPS and CPU:
     if not torch.cuda.is_available():
         te_available = False
 

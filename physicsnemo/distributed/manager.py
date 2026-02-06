@@ -31,6 +31,15 @@ from physicsnemo.distributed.config import ProcessGroupConfig, ProcessGroupNode
 # warnings.simplefilter("default", DeprecationWarning)
 
 
+def _default_device() -> torch.device:
+    """Select the best available device: CUDA > MPS > CPU."""
+    if torch.cuda.is_available():
+        return torch.device("cuda:0")
+    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
 class PhysicsNeMoUndefinedGroupError(Exception):
     """Exception for querying an undefined process group using the PhysicsNeMo DistributedManager"""
 
@@ -101,9 +110,13 @@ class DistributedManager(object):
         if not hasattr(obj, "_distributed"):
             obj._distributed = False
         if not hasattr(obj, "_device"):
-            obj._device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+            obj._device = _default_device()
         if not hasattr(obj, "_cuda"):
             obj._cuda = torch.cuda.is_available()
+        if not hasattr(obj, "_mps"):
+            obj._mps = (
+                hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+            )
         if not hasattr(obj, "_broadcast_buffers"):
             obj._broadcast_buffers = False
         if not hasattr(obj, "_find_unused_parameters"):
@@ -159,6 +172,11 @@ class DistributedManager(object):
     def cuda(self):
         """If cuda is available"""
         return self._cuda
+
+    @property
+    def mps(self):
+        """If MPS (Apple Silicon) is available"""
+        return self._mps
 
     @property
     def mesh_dims(self):
@@ -306,6 +324,16 @@ class DistributedManager(object):
             return "gloo"
 
     @staticmethod
+    def _device_count():
+        """Return the number of accelerator devices available."""
+        if torch.cuda.is_available():
+            return torch.cuda.device_count()
+        # MPS supports only a single device
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return 1
+        return 1
+
+    @staticmethod
     def initialize_env():
         """Setup method using generic initialization"""
         rank = int(os.environ.get("RANK"))
@@ -315,10 +343,10 @@ class DistributedManager(object):
             if local_rank is not None:
                 local_rank = int(local_rank)
             else:
-                local_rank = rank % torch.cuda.device_count()
+                local_rank = rank % DistributedManager._device_count()
 
         else:
-            local_rank = rank % torch.cuda.device_count()
+            local_rank = rank % DistributedManager._device_count()
 
         # Read env variables
         addr = os.environ.get("MASTER_ADDR")
@@ -396,10 +424,12 @@ class DistributedManager(object):
         port = os.getenv("MASTER_PORT", "12355")
         # https://pytorch.org/docs/master/notes/cuda.html#id5
         # was changed in version 2.2
-        if torch.__version__ < (2, 2):
-            os.environ["NCCL_ASYNC_ERROR_HANDLING"] = "0"
-        else:
-            os.environ["TORCH_NCCL_ASYNC_ERROR_HANDLING"] = "0"
+        # Only set NCCL env vars when CUDA is available
+        if torch.cuda.is_available():
+            if torch.__version__ < (2, 2):
+                os.environ["NCCL_ASYNC_ERROR_HANDLING"] = "0"
+            else:
+                os.environ["TORCH_NCCL_ASYNC_ERROR_HANDLING"] = "0"
         initialization_method = os.getenv(
             "PHYSICSNEMO_DISTRIBUTED_INITIALIZATION_METHOD"
         )
@@ -509,8 +539,14 @@ class DistributedManager(object):
             )
 
         # Actually create the mesh:
+        if self.cuda:
+            device_type = "cuda"
+        elif self.mps:
+            device_type = "mps"
+        else:
+            device_type = "cpu"
         self._global_mesh = dist.init_device_mesh(
-            "cuda" if self.cuda else "cpu",
+            device_type,
             mesh_shape,
             mesh_dim_names=mesh_dim_names,
         )
@@ -576,13 +612,23 @@ class DistributedManager(object):
             manager._rank = rank
             manager._world_size = world_size
             if local_rank is None:
-                manager._local_rank = rank % torch.cuda.device_count()
+                manager._local_rank = rank % DistributedManager._device_count()
             else:
                 manager._local_rank = local_rank
 
-        manager._device = torch.device(
-            f"cuda:{manager.local_rank}" if torch.cuda.is_available() else "cpu"
-        )
+        # Device selection: CUDA > MPS > CPU
+        if torch.cuda.is_available():
+            manager._device = torch.device(f"cuda:{manager.local_rank}")
+            manager._cuda = True
+            manager._mps = False
+        elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            manager._device = torch.device("mps")
+            manager._cuda = False
+            manager._mps = True
+        else:
+            manager._device = torch.device("cpu")
+            manager._cuda = False
+            manager._mps = False
 
         if manager._distributed:
             # Setup distributed process group
@@ -816,9 +862,11 @@ class DistributedManager(object):
             and DistributedManager._shared_state["_distributed"]
         ):
             if barrier:
+                # device_ids is only supported with NCCL/CUDA backend
                 if torch.cuda.is_available():
                     dist.barrier(device_ids=[DistributedManager().local_rank])
                 else:
+                    # Gloo backend (MPS and CPU) does not support device_ids
                     dist.barrier()
             dist.destroy_process_group()
         DistributedManager._shared_state = {}

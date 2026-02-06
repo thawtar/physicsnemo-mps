@@ -53,6 +53,9 @@ DISABLE_RMM = srt2bool(os.environ.get("PHYSICSNEMO_DISABLE_RMM", False))
 
 
 def _setup_unified_gpu_memory():
+    # RMM is CUDA-only — skip on MPS and CPU
+    if not torch.cuda.is_available():
+        return
     # Skip if RMM is disabled
     if RMM_AVAILABLE and not DISABLE_RMM:
         rmm = importlib.import_module("rmm")

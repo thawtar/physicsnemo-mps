@@ -454,9 +454,15 @@ class ClimateDatapipe(Datapipe):
         if isinstance(device, str):
             device = torch.device(device)
 
-        # Need a index id if cuda
+        # Need an index id if cuda
         if device.type == "cuda" and device.index is None:
             device = torch.device("cuda:0")
+        # Validate device availability
+        if device.type == "cuda" and not torch.cuda.is_available():
+            if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+                device = torch.device("mps")
+            else:
+                device = torch.device("cpu")
         self.device = device
 
         # Load all data files and statistics

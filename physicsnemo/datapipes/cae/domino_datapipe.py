@@ -1034,7 +1034,12 @@ def compute_scaling_factors(
         use_cache: (deprecated) This argument has no effect.
     """
 
-    device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
 
     dataset = CAEDataset(
         data_dir=input_path,
@@ -1260,7 +1265,8 @@ def create_domino_dataset(
 
         if cfg.data.gpu_preprocessing:
             device = dm.device
-            consumer_stream = torch.cuda.default_stream()
+            # CUDA streams are only available on CUDA devices
+            consumer_stream = torch.cuda.default_stream() if dm.cuda else None
         else:
             device = torch.device("cpu")
             consumer_stream = None

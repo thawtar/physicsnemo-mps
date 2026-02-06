@@ -90,8 +90,11 @@ class _StaticCapture(object):
         # Set up toggles for optimizations
         if not (amp_type == torch.float16 or amp_type == torch.bfloat16):
             raise ValueError("AMP type must be torch.float16 or torch.bfloat16")
+
+        device_type = str(self.model.device.type) if hasattr(self.model.device, 'type') else str(self.model.device).split(":")[0]
+
         # CUDA device
-        if "cuda" in str(self.model.device):
+        if device_type == "cuda":
             # CUDA graphs
             if use_graphs and not self.model.meta.cuda_graphs:
                 self.logger.warning(
@@ -111,7 +114,7 @@ class _StaticCapture(object):
             self.use_autocast = use_autocast
 
             self.amp_device = "cuda"
-            # Check if bfloat16 is suppored on the GPU
+            # Check if bfloat16 is supported on the GPU
             if amp_type == torch.bfloat16 and not torch.cuda.is_bf16_supported():
                 self.logger.warning(
                     "Current CUDA device does not support bfloat16, falling back to float16"
@@ -123,6 +126,27 @@ class _StaticCapture(object):
             self.scaler = self._init_amp_scaler(scaler_enabled, self.logger)
 
             self.replay_stream = torch.cuda.Stream(self.model.device)
+        # MPS device (Apple Silicon)
+        elif device_type == "mps":
+            # CUDA graphs are not supported on MPS
+            self.cuda_graphs_enabled = False
+
+            # AMP GPU
+            if not self.model.meta.amp_gpu:
+                self.logger.warning(
+                    f"Model {type(model).__name__} does not support AMP on GPUs, turning off"
+                )
+                use_autocast = False
+                use_gradscaler = False
+            self.use_gradscaler = use_gradscaler
+            self.use_autocast = use_autocast
+
+            self.amp_device = "mps"
+            self.amp_dtype = amp_type
+            # GradScaler: only enable for float16 on MPS
+            scaler_enabled = self.use_gradscaler and amp_type == torch.float16
+            self.scaler = self._init_amp_scaler(scaler_enabled, self.logger)
+            self.replay_stream = None
         # CPU device
         else:
             self.cuda_graphs_enabled = False
@@ -135,7 +159,7 @@ class _StaticCapture(object):
 
             self.use_autocast = use_autocast
             self.amp_device = "cpu"
-            # Only float16 is supported on CPUs
+            # Only bfloat16 is supported on CPUs
             # https://pytorch.org/docs/stable/amp.html#cpu-op-specific-behavior
             if amp_type == torch.float16 and use_autocast:
                 self.logger.warning(
@@ -269,9 +293,9 @@ class _StaticCapture(object):
 
     def _init_amp_scaler(
         self, scaler_enabled: bool, logger: Logger
-    ) -> torch.cuda.amp.GradScaler:
-        # Create gradient scaler
-        scaler = torch.cuda.amp.GradScaler(enabled=scaler_enabled)
+    ) -> torch.amp.GradScaler:
+        # Create gradient scaler (device-agnostic API)
+        scaler = torch.amp.GradScaler(enabled=scaler_enabled)
         # Store scaler in class variable
         self.amp_scalers[self.label] = scaler
         logging.debug(f"Created gradient scaler {self.label}")

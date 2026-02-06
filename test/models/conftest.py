@@ -45,7 +45,8 @@ def cleanup_layer_norm_module():
 
 @pytest.fixture
 def set_physicsnemo_force_te(monkeypatch, device):
-    if device == "cpu":
+    # Transformer Engine requires CUDA — force off for CPU and MPS
+    if device == "cpu" or device == "mps":
         te_force_val = False
     else:
         te_force_val = os.environ.get("PHYSICSNEMO_FORCE_TE", "")

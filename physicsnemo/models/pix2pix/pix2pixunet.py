@@ -178,11 +178,12 @@ class Pix2PixUnet(Module):
 
         # device
         self.gpu_ids = gpu_ids
-        self.model_device = (
-            torch.device("cuda:{}".format(self.gpu_ids[0]))
-            if self.gpu_ids
-            else torch.device("cpu")
-        )
+        if self.gpu_ids and torch.cuda.is_available():
+            self.model_device = torch.device("cuda:{}".format(self.gpu_ids[0]))
+        elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            self.model_device = torch.device("mps")
+        else:
+            self.model_device = torch.device("cpu")
 
         # generate Unet model recursively
         net = UnetGenerator(
