@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from typing import Callable, List, Literal, Optional, Set, Union
 
 import numpy as np
-import nvtx
+from physicsnemo.utils.nvtx_compat import nvtx
+
 import torch
 from torch.nn.functional import silu
 from torch.utils.checkpoint import checkpoint

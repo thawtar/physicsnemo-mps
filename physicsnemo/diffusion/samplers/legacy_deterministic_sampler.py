@@ -18,7 +18,8 @@ import warnings
 from typing import Callable, Literal, Optional
 
 import numpy as np
-import nvtx
+from physicsnemo.utils.nvtx_compat import nvtx
+
 import torch
 
 from physicsnemo.core.warnings import LegacyFeatureWarning

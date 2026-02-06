@@ -17,7 +17,8 @@
 import contextlib
 from typing import Any, Dict, List, Set
 
-import nvtx
+from physicsnemo.utils.nvtx_compat import nvtx
+
 import torch
 from torch.nn.functional import silu
 

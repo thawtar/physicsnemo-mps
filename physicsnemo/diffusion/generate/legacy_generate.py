@@ -17,7 +17,8 @@
 import warnings
 from typing import Literal, Optional
 
-import nvtx
+from physicsnemo.utils.nvtx_compat import nvtx
+
 import torch
 import tqdm
 
